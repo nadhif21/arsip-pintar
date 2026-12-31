@@ -21,6 +21,8 @@ final class QueueKick
 
     public static function workPending(): void
     {
+        $stale = (int) config('queue.stale_seconds', 180);
+        (new \App\Models\Job())->recoverStale(max(90, min($stale, 180)));
         if (self::hasPending()) {
             (new QueueService())->work('all');
         }

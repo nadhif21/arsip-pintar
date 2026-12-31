@@ -10,6 +10,8 @@ use App\Jobs\ProcessEmbeddingJob;
 use App\Jobs\ProcessPreviewJob;
 use App\Services\AI\DocumentIntelligenceService;
 use App\Services\Notification\NotificationService;
+use App\Services\OCR\BrowserOcrService;
+use App\Services\OCR\OcrService;
 use App\Services\Queue\QueueKick;
 use App\Services\Queue\QueueService;
 use App\Services\Technical\TechnicalDocumentService;
@@ -101,7 +103,8 @@ final class DocumentProcessingService
 
         $document = $this->documents->find($documentId) ?? $document;
         $needsOcr = in_array((string) ($document['text_kind'] ?? ''), ['scan', 'image'], true)
-            || in_array((string) $document['extension'], ['jpg', 'jpeg', 'png', 'tif', 'tiff', 'webp'], true);
+            || in_array((string) $document['extension'], ['jpg', 'jpeg', 'png', 'tif', 'tiff', 'webp'], true)
+            || ((string) $document['extension'] === 'pdf' && (new OcrService())->usesBrowser());
 
         $this->stage($documentId, 'extracting', function () use ($documentId, $document): array {
             $extracted = $this->pages->extract(
@@ -114,6 +117,17 @@ final class DocumentProcessingService
             return ['engine' => $extracted['engine'], 'pages' => count($extracted['pages'])];
         });
 
+        if ($this->isCancelled($documentId)) {
+            return;
+        }
+
+        $browserOcr = new BrowserOcrService();
+        if ($browserOcr->waitingForBrowser($documentId)) {
+            $this->pauseForBrowser($documentId);
+
+            return;
+        }
+
         if ($needsOcr) {
             $this->stage($documentId, 'ocr_processing', function () use ($documentId, $document): array {
                 $pages = $this->pageRows($documentId);
@@ -121,7 +135,8 @@ final class DocumentProcessingService
                 foreach ($pages as $page) {
                     $chars += (int) $page['char_count'];
                 }
-                $this->storeOcrResult($documentId, $pages);
+                $engine = (new OcrService())->usesBrowser() ? 'tesseract.js' : 'tesseract';
+                $this->storeOcrResult($documentId, $pages, $engine);
                 if ($chars === 0) {
                     throw new \RuntimeException('OCR tidak menghasilkan teks.');
                 }
@@ -135,7 +150,7 @@ final class DocumentProcessingService
 
                 return ['chars' => $chars, 'pages' => count($pages)];
             });
-        } elseif (!$this->isCancelled($documentId)) {
+        } elseif (!$this->isCancelled($documentId) && !$this->stageCompleted($documentId, 'ocr_processing')) {
             $this->log($documentId, 'ocr_processing', 'completed', 'OCR tidak diperlukan untuk dokumen ini.');
             $this->storeOcrResult($documentId, $this->pageRows($documentId), 'extractor');
         }
@@ -245,7 +260,8 @@ final class DocumentProcessingService
             }
         }
         $inFlight = in_array($status, self::STAGES, true) && $status !== 'completed';
-        $stuck = $inFlight && !$jobAlive && !$jobPending && $heartbeat > 0 && (time() - $heartbeat) >= $staleSeconds;
+        $waitingBrowser = (new BrowserOcrService())->waitingForBrowser($documentId);
+        $stuck = $inFlight && !$waitingBrowser && !$jobAlive && !$jobPending && $heartbeat > 0 && (time() - $heartbeat) >= $staleSeconds;
 
         $jobBusy = $jobAlive || $jobPending;
         if ((in_array($status, ['failed', 'cancelled'], true) || $stuck) && !$jobBusy) {
@@ -274,6 +290,12 @@ final class DocumentProcessingService
             $condition = 'waiting';
             $statusKey = 'waiting';
             $message = 'Menunggu pemrosesan.';
+        } elseif ($waitingBrowser) {
+            $condition = 'processing';
+            $statusKey = 'processing';
+            $message = (string) (($document['processing_message'] ?? '') !== ''
+                ? $document['processing_message']
+                : 'Menunggu peramban membaca pindaian. Biarkan halaman pemrosesan tetap terbuka.');
         } else {
             $condition = 'processing';
             $statusKey = 'processing';
@@ -298,7 +320,9 @@ final class DocumentProcessingService
                 default => 'Perlu diproses ulang',
             },
             'message' => $message,
-            'hint' => $condition === 'reprocess' ? 'Sistem akan melanjutkan dari tahap terakhir yang berhasil.' : '',
+            'hint' => $waitingBrowser
+                ? 'OCR berjalan di peramban. Jika tab ditutup, buka kembali halaman ini untuk melanjutkan halaman yang belum selesai.'
+                : ($condition === 'reprocess' ? 'Sistem akan melanjutkan dari tahap terakhir yang berhasil.' : ''),
             'primary' => $primary,
             'can_cancel' => in_array($condition, ['waiting', 'processing'], true),
             'can_reprocess' => $condition === 'reprocess',
@@ -330,7 +354,66 @@ final class DocumentProcessingService
             'run' => $run->fetch() ?: null,
             'logs' => $logs->fetchAll(),
             'pages' => $this->pageRows($documentId),
+            'ocr' => (new BrowserOcrService())->task($documentId),
         ];
+    }
+
+    public function pauseForBrowser(int $documentId): void
+    {
+        $pending = (new BrowserOcrService())->pendingPages($documentId);
+        $total = max(count($this->pageRows($documentId)), 1);
+        $done = $total - count($pending);
+        $message = $done > 0
+            ? 'OCR peramban tertunda. ' . $done . ' dari ' . $total . ' halaman sudah tersimpan. Buka halaman pemrosesan untuk melanjutkan.'
+            : 'Menunggu peramban membaca pindaian. Biarkan halaman pemrosesan tetap terbuka.';
+        $this->mark($documentId, 'ocr_processing', $message);
+        Database::connection()->prepare('UPDATE documents SET ocr_status = :status WHERE id = :id')
+            ->execute(['status' => 'processing', 'id' => $documentId]);
+    }
+
+    public function finishBrowserOcr(int $documentId): void
+    {
+        $document = $this->documents->find($documentId);
+        if ($document === null) {
+            throw new \RuntimeException('Dokumen pemrosesan tidak ditemukan.');
+        }
+        if ($this->isCancelled($documentId)) {
+            return;
+        }
+        $browser = new BrowserOcrService();
+        if ($browser->pendingPages($documentId) !== []) {
+            throw new \RuntimeException('Masih ada halaman yang belum selesai dibaca.');
+        }
+        if ($this->stageCompleted($documentId, 'ocr_processing')) {
+            $this->enqueue($documentId, false);
+
+            return;
+        }
+
+        $pages = $this->pageRows($documentId);
+        $chars = 0;
+        foreach ($pages as $page) {
+            $chars += (int) $page['char_count'];
+        }
+        $this->storeOcrResult($documentId, $pages, 'tesseract.js');
+        $this->log($documentId, 'ocr_processing', 'completed', 'OCR peramban selesai.', [
+            'chars' => $chars,
+            'pages' => count($pages),
+            'engine' => 'tesseract.js',
+        ]);
+        $this->mark(
+            $documentId,
+            'ocr_processing',
+            $chars === 0 ? 'Tidak ada teks yang terbaca. Analisis dilanjutkan.' : 'Menyimpan hasil OCR.'
+        );
+        NotificationService::send(
+            (int) $document['owner_id'],
+            'ocr',
+            'Pemindaian selesai',
+            (string) $document['title'],
+            '/documents/' . $documentId
+        );
+        $this->enqueue($documentId, false);
     }
 
     /** @return list<array<string, mixed>> */

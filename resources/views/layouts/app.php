@@ -40,8 +40,18 @@
         </div>
     </div>
     <script src="<?= e(asset('js/app.js')) ?>"></script>
-    <?php if (!empty($pageScript)): ?>
-        <script src="<?= e(asset('js/' . $pageScript)) ?>"></script>
-    <?php endif; ?>
+    <?php
+    $scripts = [];
+    if (!empty($pageScripts) && is_array($pageScripts)) {
+        $scripts = $pageScripts;
+    } elseif (!empty($pageScript)) {
+        $scripts = [(string) $pageScript];
+    }
+    foreach ($scripts as $script):
+        $script = (string) $script;
+        $src = str_starts_with($script, 'vendor/') ? asset($script) : asset('js/' . $script);
+    ?>
+        <script src="<?= e($src) ?>"></script>
+    <?php endforeach; ?>
 </body>
 </html>

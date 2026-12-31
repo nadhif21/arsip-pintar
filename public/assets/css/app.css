@@ -949,6 +949,7 @@ mark.search-hit {
 [data-stage].is-active { background: var(--ap-primary-soft); color: var(--ap-primary); font-weight: 600; }
 .progress-track { height: 8px; background: var(--ap-bg-secondary); border-radius: 9999px; overflow: hidden; margin: 12px 0; }
 .progress-fill { height: 100%; width: 0; background: var(--ap-primary); transition: width var(--ap-motion-enter); }
+#ocr-progress-detail { margin-top: -4px; }
 
 .dropzone {
     border: 1.5px dashed var(--ap-border-strong);

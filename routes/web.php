@@ -46,6 +46,7 @@ return static function (Router $router): void {
             $router->get('/documents/{id}/review', [DocumentController::class, 'review']);
             $router->get('/documents/{id}/download', [DocumentController::class, 'download']);
             $router->get('/documents/{id}/preview', [DocumentController::class, 'preview']);
+            $router->get('/documents/{id}/ocr/raster/{page}', [\App\Controllers\OCR\BrowserOcrController::class, 'raster']);
             $router->get('/versions', [VersionController::class, 'index']);
             $router->get('/documents/{id}/versions', [VersionController::class, 'show']);
             $router->get('/folders', [FolderController::class, 'index']);

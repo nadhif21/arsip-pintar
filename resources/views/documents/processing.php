@@ -7,7 +7,7 @@ $done = in_array($condition, ['done', 'review', 'reprocess'], true);
 <div class="page-header">
     <div>
         <h1>Progres pemrosesan</h1>
-        <p class="muted">Status mengikuti proses di server. Anda dapat meninggalkan halaman ini; pekerjaan tetap berjalan.</p>
+        <p class="muted">Status mengikuti proses di server. Jika dokumen membutuhkan OCR, biarkan halaman ini terbuka sampai pembacaan pindaian selesai.</p>
     </div>
     <a class="btn btn-ghost" href="<?= e(url('/processing')) ?>"><?= icon('arrow-left') ?><span>Daftar proses</span></a>
 </div>
@@ -18,7 +18,8 @@ $done = in_array($condition, ['done', 'review', 'reprocess'], true);
          data-resume-url="<?= e(url('/documents/' . $document['id'] . '/processing/resume')) ?>"
          data-cancel-url="<?= e(url('/documents/' . $document['id'] . '/processing/cancel')) ?>"
          data-status="<?= e($current) ?>"
-         data-condition="<?= e($condition) ?>">
+         data-condition="<?= e($condition) ?>"
+         data-ocr-url="<?= e(url('/api/documents/' . $document['id'] . '/ocr')) ?>">
     <?= csrf_field() ?>
     <p class="mono muted"><?= e($document['document_number']) ?></p>
     <h2><?= e($document['title']) ?></h2>
@@ -46,6 +47,7 @@ $done = in_array($condition, ['done', 'review', 'reprocess'], true);
         <?php endif; ?>
     </div>
     <div class="progress-track"><div class="progress-fill" id="processing-progress"></div></div>
+    <p class="muted" id="ocr-progress-detail" hidden></p>
     <ol class="processing-steps" id="processing-steps">
         <li data-stage="uploaded"><?= icon('check-circle') ?> Tersimpan</li>
         <li data-stage="validating"><?= icon('clipboard-check') ?> Memeriksa berkas</li>

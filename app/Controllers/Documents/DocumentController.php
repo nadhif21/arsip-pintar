@@ -183,17 +183,28 @@ final class DocumentController extends Controller
             'document' => $document,
             'status' => $status,
             'ui' => $status['ui'] ?? (new \App\Services\Document\DocumentProcessingService())->uiState((int) $document['id']),
-            'pageScript' => 'processing.js',
+            'pageScripts' => [
+                'vendor/tesseract/tesseract.min.js',
+                'vendor/pdfjs/pdf.min.js',
+                'browser-ocr.js',
+                'processing.js',
+            ],
         ]);
     }
 
     public function processingStatus(Request $request, array $params = []): Response
     {
+        ignore_user_abort(true);
+        set_time_limit(180);
+
         $documentId = (int) $params['id'];
         $processing = new \App\Services\Document\DocumentProcessingService();
         $status = $processing->status($documentId);
         $condition = (string) (($status['ui']['condition'] ?? ''));
-        if (in_array($condition, ['waiting', 'processing'], true)) {
+        $waitingBrowser = !empty($status['ocr']['needed']);
+        if ($waitingBrowser) {
+            \App\Services\Queue\QueueKick::dispatch();
+        } elseif (in_array($condition, ['waiting', 'processing'], true)) {
             $processing->enqueue($documentId, false);
         } else {
             \App\Services\Queue\QueueKick::dispatch();

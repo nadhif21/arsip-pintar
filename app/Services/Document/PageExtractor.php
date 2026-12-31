@@ -25,12 +25,16 @@ final class PageExtractor
         $kind = $inspection['text_kind'];
         $pages = [];
         $engine = 'extractor';
+        $browser = $this->ocr->usesBrowser();
 
         if (in_array($extension, ['txt', 'csv', 'docx', 'xlsx', 'pptx', 'svg', 'geojson', 'kml', 'dxf'], true)) {
             foreach ($this->text->extractPages($path, $extension) as $page) {
                 $pages[] = $this->page((int) $page['page'], (string) $page['text'], 'office', null, 'Teks diekstrak tanpa OCR.');
             }
             $engine = 'office';
+        } elseif ($browser && $extension === 'pdf') {
+            $pages = $this->waitingPages(max(1, (int) $inspection['page_count']));
+            $engine = 'browser';
         } elseif ($extension === 'pdf' && $kind === 'digital') {
             foreach ($this->text->extractPages($path, 'pdf') as $page) {
                 $pages[] = $this->page((int) $page['page'], (string) $page['text'], 'native', null, 'PDF digital.');
@@ -38,10 +42,16 @@ final class PageExtractor
             $engine = 'pdftotext';
         } elseif ($extension === 'pdf') {
             [$pages, $engine] = $this->ocrPdf($path, $language, $inspection['page_count']);
+        } elseif ($browser && in_array($extension, ['jpg', 'jpeg', 'png', 'webp'], true)) {
+            $pages[] = $this->waitingPage(1);
+            $engine = 'browser';
         } elseif (in_array($extension, ['jpg', 'jpeg', 'png', 'webp'], true)) {
             $result = $this->ocr->resolveEngine()->recognize($path, $language);
             $pages[] = $this->page(1, (string) ($result['text'] ?? ''), 'ocr', $result['confidence'] ?? null, 'OCR gambar.');
             $engine = (string) ($result['engine'] ?? 'ocr');
+        } elseif ($browser && in_array($extension, ['tif', 'tiff'], true)) {
+            $pages = $this->waitingPages(max(1, (int) $inspection['page_count']));
+            $engine = 'browser';
         } elseif (in_array($extension, ['tif', 'tiff'], true)) {
             [$pages, $engine] = $this->ocrTiff($path, $language, $inspection['page_count']);
         } else {
@@ -171,6 +181,30 @@ final class PageExtractor
         }
 
         return $files;
+    }
+
+    /** @return list<array<string, mixed>> */
+    private function waitingPages(int $count): array
+    {
+        $pages = [];
+        for ($i = 1; $i <= max(1, $count); $i++) {
+            $pages[] = $this->waitingPage($i);
+        }
+
+        return $pages;
+    }
+
+    /** @return array<string, mixed> */
+    private function waitingPage(int $number): array
+    {
+        return [
+            'page_number' => $number,
+            'text' => '',
+            'source' => 'ocr',
+            'confidence' => null,
+            'quality_notes' => \App\Services\OCR\BrowserOcrService::WAITING_NOTE,
+            'char_count' => 0,
+        ];
     }
 
     /** @return array<string, mixed> */

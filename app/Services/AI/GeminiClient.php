@@ -189,9 +189,24 @@ final class GeminiClient implements AiClientInterface
             $generation['thinkingConfig'] = ['thinkingBudget' => (int) $options['thinking_budget']];
         }
 
+        $parts = [['text' => $prompt]];
+        $filePath = (string) ($options['file_path'] ?? '');
+        $mime = (string) ($options['file_mime'] ?? '');
+        if ($filePath !== '' && is_file($filePath) && $mime !== '') {
+            $binary = (string) file_get_contents($filePath);
+            if ($binary !== '') {
+                $parts[] = [
+                    'inlineData' => [
+                        'mimeType' => $mime,
+                        'data' => base64_encode($binary),
+                    ],
+                ];
+            }
+        }
+
         return (string) json_encode([
             'contents' => [
-                ['parts' => [['text' => $prompt]]],
+                ['parts' => $parts],
             ],
             'generationConfig' => $generation,
         ], JSON_UNESCAPED_UNICODE);
