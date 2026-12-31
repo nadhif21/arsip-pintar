@@ -299,7 +299,9 @@ final class DocumentProcessingService
         } else {
             $condition = 'processing';
             $statusKey = 'processing';
-            $message = 'Dokumen sedang diproses.';
+            $message = (string) (($document['processing_message'] ?? '') !== ''
+                ? $document['processing_message']
+                : 'Dokumen sedang diproses.');
         }
 
         $primary = match ($condition) {

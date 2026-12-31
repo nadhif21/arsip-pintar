@@ -36,10 +36,9 @@ final class GeminiClient implements AiClientInterface
         $timeout = (int) ($options['timeout'] ?? $router->timeoutFor($task));
         $maxTokens = (int) ($options['max_output_tokens'] ?? $router->maxTokensFor($task));
         $retries = (int) ($options['retries'] ?? (in_array($task, ['chat', 'chat_complex'], true) ? 1 : 3));
-        $payload = $this->payload($prompt, $maxTokens, $options);
 
         try {
-            $response = $this->requestWithRetry($this->endpoint($model, 'generateContent'), $payload, $timeout, $retries);
+            $response = $this->generateWithModel($prompt, $maxTokens, $options, $model, $timeout, $retries);
         } catch (RuntimeException $exception) {
             $fallback = (string) Config::get('gemini.fallback_model', '');
             if ($fallback === '' || $fallback === $model || !$this->shouldFallback($exception)) {
@@ -47,7 +46,7 @@ final class GeminiClient implements AiClientInterface
             }
             Logger::error('Model Gemini utama gagal, memakai model cadangan.', ['model' => $model, 'fallback' => $fallback]);
             $model = $fallback;
-            $response = $this->requestWithRetry($this->endpoint($model, 'generateContent'), $payload, $timeout, 1);
+            $response = $this->generateWithModel($prompt, $maxTokens, $options, $model, $timeout, 1);
         }
 
         $decoded = json_decode($response, true);
@@ -85,7 +84,7 @@ final class GeminiClient implements AiClientInterface
 
         $timeout = (int) ($options['timeout'] ?? $router->timeoutFor($task));
         $maxTokens = (int) ($options['max_output_tokens'] ?? $router->maxTokensFor($task));
-        $payload = $this->payload($prompt, $maxTokens, $options);
+        $payload = $this->payload($prompt, $maxTokens, $options, $model);
 
         $buffer = '';
         $text = '';
@@ -136,6 +135,7 @@ final class GeminiClient implements AiClientInterface
             }
             $model = $fallback;
             $buffer = '';
+            $payload = $this->payload($prompt, $maxTokens, $options, $model);
             $this->streamRequest($this->endpoint($model, 'streamGenerateContent') . '&alt=sse', $payload, $timeout, $consume);
         }
 
@@ -177,7 +177,36 @@ final class GeminiClient implements AiClientInterface
     /**
      * @param array<string, mixed> $options
      */
-    private function payload(string $prompt, int $maxTokens, array $options): string
+    private function generateWithModel(
+        string $prompt,
+        int $maxTokens,
+        array $options,
+        string $model,
+        int $timeout,
+        int $retries
+    ): string {
+        $payload = $this->payload($prompt, $maxTokens, $options, $model);
+
+        try {
+            return $this->requestWithRetry($this->endpoint($model, 'generateContent'), $payload, $timeout, $retries);
+        } catch (RuntimeException $exception) {
+            if (!$this->shouldRetryWithoutThinking($exception, $options)) {
+                throw $exception;
+            }
+            Logger::error('Konfigurasi thinking Gemini ditolak, mencoba tanpa thinkingConfig.', ['model' => $model]);
+            $retryOptions = $options;
+            unset($retryOptions['thinking_budget'], $retryOptions['thinking_level']);
+            $retryOptions['omit_thinking'] = true;
+            $payload = $this->payload($prompt, $maxTokens, $retryOptions, $model);
+
+            return $this->requestWithRetry($this->endpoint($model, 'generateContent'), $payload, $timeout, 1);
+        }
+    }
+
+    /**
+     * @param array<string, mixed> $options
+     */
+    private function payload(string $prompt, int $maxTokens, array $options, string $model = ''): string
     {
         $generation = [
             'maxOutputTokens' => $maxTokens,
@@ -185,8 +214,9 @@ final class GeminiClient implements AiClientInterface
         if (!empty($options['json'])) {
             $generation['responseMimeType'] = 'application/json';
         }
-        if (array_key_exists('thinking_budget', $options)) {
-            $generation['thinkingConfig'] = ['thinkingBudget' => (int) $options['thinking_budget']];
+        $thinking = $this->thinkingConfig($options, $model);
+        if ($thinking !== null) {
+            $generation['thinkingConfig'] = $thinking;
         }
 
         $parts = [['text' => $prompt]];
@@ -299,6 +329,72 @@ final class GeminiClient implements AiClientInterface
             || str_contains($message, 'sibuk')
             || str_contains($message, 'menolak permintaan')
             || str_contains($message, 'tidak dapat dihubungi');
+    }
+
+    /**
+     * @param array<string, mixed> $options
+     */
+    private function shouldRetryWithoutThinking(RuntimeException $exception, array $options): bool
+    {
+        if (!empty($options['omit_thinking'])) {
+            return false;
+        }
+        if (!array_key_exists('thinking_budget', $options) && !array_key_exists('thinking_level', $options)) {
+            return false;
+        }
+
+        return str_contains($exception->getMessage(), 'menolak permintaan');
+    }
+
+    /**
+     * Gemini 3 menolak thinkingBudget 0. Kirim thinkingLevel yang didukung, atau biarkan default model.
+     *
+     * @param array<string, mixed> $options
+     * @return array<string, int|string>|null
+     */
+    private function thinkingConfig(array $options, string $model): ?array
+    {
+        if (!empty($options['omit_thinking'])) {
+            return null;
+        }
+
+        $wantsThinking = array_key_exists('thinking_budget', $options) || array_key_exists('thinking_level', $options);
+        if (!$wantsThinking) {
+            return null;
+        }
+
+        if ($this->usesThinkingLevel($model)) {
+            return ['thinkingLevel' => $this->thinkingLevelFor($model, $options)];
+        }
+
+        if (array_key_exists('thinking_budget', $options)) {
+            return ['thinkingBudget' => (int) $options['thinking_budget']];
+        }
+
+        return null;
+    }
+
+    private function usesThinkingLevel(string $model): bool
+    {
+        return preg_match('/gemini-[3-9]/i', $model) === 1;
+    }
+
+    /**
+     * @param array<string, mixed> $options
+     */
+    private function thinkingLevelFor(string $model, array $options): string
+    {
+        $requested = strtoupper((string) ($options['thinking_level'] ?? ''));
+        if (in_array($requested, ['MINIMAL', 'LOW', 'MEDIUM', 'HIGH'], true)) {
+            return $requested;
+        }
+
+        $normalized = strtolower($model);
+        if (str_contains($normalized, '3.7') || str_contains($normalized, '3.8') || str_contains($normalized, '3.1-pro')) {
+            return 'LOW';
+        }
+
+        return 'MINIMAL';
     }
 
     private function request(string $url, string $payload, int $timeout): string
