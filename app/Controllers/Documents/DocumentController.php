@@ -6,6 +6,9 @@ namespace App\Controllers\Documents;
 
 use App\Core\Auth;
 use App\Core\Controller;
+use App\Core\Exceptions\HttpException;
+use App\Core\Exceptions\ValidationException;
+use App\Core\Logger;
 use App\Core\Request;
 use App\Core\Response;
 use App\Core\Session;
@@ -124,7 +127,11 @@ final class DocumentController extends Controller
                         'size' => $files['size'][$index],
                     ], $request->all());
                 } catch (\Throwable $exception) {
-                    $errors[] = (string) $name . ': ' . $exception->getMessage();
+                    Logger::error('Unggah dokumen gagal.', [
+                        'file' => (string) $name,
+                        'error' => $exception->getMessage(),
+                    ]);
+                    $errors[] = (string) $name . ': ' . $this->uploadErrorMessage($exception);
                 }
             }
         } elseif (is_array($files)) {
@@ -411,5 +418,14 @@ final class DocumentController extends Controller
         }
 
         return 0;
+    }
+
+    private function uploadErrorMessage(\Throwable $exception): string
+    {
+        if ($exception instanceof HttpException || $exception instanceof ValidationException) {
+            return $exception->getMessage();
+        }
+
+        return 'Berkas tidak dapat diproses.';
     }
 }

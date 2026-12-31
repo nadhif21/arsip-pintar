@@ -16,6 +16,10 @@ final class TesseractOcrEngine implements OcrEngineInterface
 
     public function isAvailable(): bool
     {
+        if (!shell_function_enabled('exec')) {
+            return false;
+        }
+
         $binary = $this->binary();
         if ($binary !== 'tesseract' && is_file($binary)) {
             return true;
@@ -24,7 +28,7 @@ final class TesseractOcrEngine implements OcrEngineInterface
         $command = $this->versionCommand($binary);
         $output = [];
         $code = 1;
-        @exec($command, $output, $code);
+        run_shell_command($command, $output, $code);
 
         return $code === 0;
     }
@@ -64,7 +68,9 @@ final class TesseractOcrEngine implements OcrEngineInterface
         );
 
         $started = time();
-        exec($command, $output, $code);
+        $output = [];
+        $code = 1;
+        run_shell_command($command, $output, $code);
         if ((time() - $started) > $timeout) {
             Logger::warning('Proses Tesseract melebihi batas waktu yang dikonfigurasi.');
         }

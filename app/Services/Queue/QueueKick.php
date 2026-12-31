@@ -48,12 +48,19 @@ final class QueueKick
         }
 
         if (PHP_OS_FAMILY === 'Windows') {
+            if (!shell_function_enabled('popen')) {
+                return;
+            }
             $command = 'cmd.exe /d /c start "" /B ' . escapeshellarg($php) . ' ' . escapeshellarg($script);
             $handle = @popen($command, 'r');
             if (is_resource($handle)) {
                 pclose($handle);
             }
 
+            return;
+        }
+
+        if (!shell_function_enabled('exec')) {
             return;
         }
 

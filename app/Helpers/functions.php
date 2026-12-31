@@ -325,3 +325,34 @@ if (!function_exists('redirect')) {
         exit;
     }
 }
+
+if (!function_exists('shell_function_enabled')) {
+    function shell_function_enabled(string $function): bool
+    {
+        if (!function_exists($function)) {
+            return false;
+        }
+
+        $disabled = array_filter(array_map('trim', explode(',', (string) ini_get('disable_functions'))));
+
+        return !in_array($function, $disabled, true);
+    }
+}
+
+if (!function_exists('run_shell_command')) {
+    /**
+     * @param list<string> $output
+     */
+    function run_shell_command(string $command, array &$output = [], ?int &$code = null): bool
+    {
+        $output = [];
+        $code = 1;
+        if (!shell_function_enabled('exec')) {
+            return false;
+        }
+
+        exec($command, $output, $code);
+
+        return $code === 0;
+    }
+}

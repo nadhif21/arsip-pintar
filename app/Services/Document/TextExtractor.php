@@ -53,14 +53,29 @@ final class TextExtractor
      */
     private function pdfPages(string $path): array
     {
+        $pages = $this->pdfPagesFromBinary($path);
+        if ($this->hasExtractedText($pages)) {
+            return $pages;
+        }
+
+        return (new PdfTextExtractor())->extractPages($path);
+    }
+
+    /**
+     * @return list<array{page: int, text: string}>
+     */
+    private function pdfPagesFromBinary(string $path): array
+    {
         $binary = $this->pdftotextBinary();
-        if ($binary === null) {
+        if ($binary === null || !shell_function_enabled('exec')) {
             return [['page' => 1, 'text' => '']];
         }
 
         $output = storage_path('temporary/' . bin2hex(random_bytes(6)) . '.txt');
         $command = sprintf('%s -layout -enc UTF-8 %s %s', escapeshellarg($binary), escapeshellarg($path), escapeshellarg($output));
-        exec($command, $unused, $code);
+        $unused = [];
+        $code = 1;
+        run_shell_command($command, $unused, $code);
         $text = is_file($output) ? (string) file_get_contents($output) : '';
         if (is_file($output)) {
             unlink($output);
@@ -80,6 +95,20 @@ final class TextExtractor
         }
 
         return $pages === [] ? [['page' => 1, 'text' => trim($text)]] : $pages;
+    }
+
+    /**
+     * @param list<array{page: int, text: string}> $pages
+     */
+    private function hasExtractedText(array $pages): bool
+    {
+        foreach ($pages as $page) {
+            if (trim((string) ($page['text'] ?? '')) !== '') {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private function fromDocx(string $path): string
@@ -164,6 +193,10 @@ final class TextExtractor
             'F:\\apps\\laragon\\bin\\git\\mingw64\\bin\\pdftotext.exe',
             'pdftotext',
         ];
+        if (!shell_function_enabled('exec')) {
+            return null;
+        }
+
         foreach ($candidates as $candidate) {
             if ($candidate === 'pdftotext' || is_file($candidate)) {
                 return $candidate;
