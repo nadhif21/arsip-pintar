@@ -1,0 +1,12 @@
+.layout-auth {
+    min-height: 100vh;
+}
+
+.auth-shell {
+    padding: 48px 0;
+}
+
+.auth-brand .muted {
+    margin: 8px auto 0;
+    max-width: 34ch;
+}

@@ -1,0 +1,22 @@
+# Arsip Pintar — proteksi root proyek.
+# Gunakan file ini hanya jika document root hosting menunjuk ke folder proyek,
+# bukan ke /public. Target produksi yang disarankan: document root = public/.
+
+Options -Indexes
+
+<IfModule mod_rewrite.c>
+    RewriteEngine On
+
+    # Blokir akses langsung ke direktori privat.
+    RewriteRule ^(app|bootstrap|config|cron|database|docs|resources|routes|scripts|storage|tests|vendor)(/|$) - [F,L]
+    RewriteRule ^\.env - [F,L]
+    RewriteRule ^composer\.(json|lock)$ - [F,L]
+
+    # Arahkan semua request ke front controller publik.
+    RewriteCond %{REQUEST_URI} !^/public/
+    RewriteRule ^(.*)$ public/$1 [L]
+</IfModule>
+
+<FilesMatch "^\.">
+    Require all denied
+</FilesMatch>
