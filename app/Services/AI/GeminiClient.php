@@ -52,6 +52,7 @@ final class GeminiClient implements AiClientInterface
 
         $decoded = json_decode($response, true);
         $text = $this->extractText(is_array($decoded) ? $decoded : []);
+        $finishReason = is_array($decoded) ? (string) ($decoded['candidates'][0]['finishReason'] ?? '') : '';
 
         if ($text === '') {
             Logger::error('Respons Gemini tidak berisi teks yang dapat digunakan.');
@@ -62,6 +63,7 @@ final class GeminiClient implements AiClientInterface
             'text' => $text,
             'model' => $model,
             'configured' => true,
+            'finish_reason' => $finishReason,
             'usage' => $this->extractUsage(is_array($decoded) ? $decoded : []),
         ];
     }
@@ -180,6 +182,9 @@ final class GeminiClient implements AiClientInterface
         $generation = [
             'maxOutputTokens' => $maxTokens,
         ];
+        if (!empty($options['json'])) {
+            $generation['responseMimeType'] = 'application/json';
+        }
         if (array_key_exists('thinking_budget', $options)) {
             $generation['thinkingConfig'] = ['thinkingBudget' => (int) $options['thinking_budget']];
         }

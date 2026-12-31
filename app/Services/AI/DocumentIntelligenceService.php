@@ -7,6 +7,7 @@ namespace App\Services\AI;
 use App\Core\Auth;
 use App\Core\Config;
 use App\Core\Database;
+use App\Core\Logger;
 use App\Services\Category\CategoryService;
 use App\Services\Document\DocumentService;
 use App\Services\Document\MetadataService;
@@ -88,17 +89,37 @@ final class DocumentIntelligenceService
             . "Dokumen:\n" . $text;
 
         try {
-            $result = $this->client->generate($prompt, [
-                'task' => 'metadata',
-                'model' => $model,
-                'max_output_tokens' => 2048,
-            ]);
-            $parsed = $this->parseJson((string) $result['text']);
-            $parsed = $this->normalize($parsed, $document, $text);
+            $parsed = [];
+            $raw = '';
+            for ($attempt = 1; $attempt <= 2; $attempt++) {
+                $result = $this->client->generate($prompt, [
+                    'task' => 'metadata',
+                    'model' => $model,
+                    'max_output_tokens' => 4096,
+                    'json' => true,
+                    'thinking_budget' => 0,
+                ]);
+                $raw = (string) $result['text'];
+                $decoded = $this->parseJson($raw);
+                $parsed = $decoded === [] ? [] : $this->normalize($decoded, $document, $text);
+                if ($this->isUsableMetadata($parsed) && ($result['finish_reason'] ?? '') !== 'MAX_TOKENS') {
+                    break;
+                }
+                Logger::error('Respons metadata AI tidak utuh.', [
+                    'document_id' => $documentId,
+                    'attempt' => $attempt,
+                    'finish_reason' => (string) ($result['finish_reason'] ?? ''),
+                    'chars' => mb_strlen($raw),
+                ]);
+            }
+            if (!$this->isUsableMetadata($parsed)) {
+                throw new \RuntimeException('Analisis AI tidak menghasilkan metadata yang dapat dipakai.');
+            }
+            $this->unlockCorruptFields($documentId, $document);
             $this->persist($analysisId, $documentId, $parsed, 'done');
             $this->applyRecommendations($documentId, $parsed, true);
             $pdo->prepare('UPDATE documents SET ai_status = \'done\', needs_review = 1 WHERE id = :id')->execute(['id' => $documentId]);
-            $this->logUsage($documentId, 'analyze', true, mb_strlen($text), mb_strlen((string) $result['text']), $model);
+            $this->logUsage($documentId, 'analyze', true, mb_strlen($text), mb_strlen($raw), $model);
             if ($notify) {
                 NotificationService::send((int) $document['owner_id'], 'ai', 'Metadata AI siap ditinjau', (string) $document['title'], '/documents/' . $documentId . '/review');
             }
@@ -316,7 +337,15 @@ final class DocumentIntelligenceService
     private function normalize(array $parsed, array $document, string $text): array
     {
         $parsed['title'] = $parsed['title'] ?? $parsed['suggested_title'] ?? $document['title'];
-        $parsed['summary'] = $parsed['summary'] ?? mb_substr($text, 0, 400);
+        $summary = trim((string) ($parsed['summary'] ?? ''));
+        if ($summary === '' || $this->looksLikeModelDump($summary)) {
+            $summary = mb_substr($text, 0, 400);
+        }
+        $parsed['summary'] = $summary;
+        $description = trim((string) ($parsed['description'] ?? ''));
+        if ($description === '' || $this->looksLikeModelDump($description)) {
+            $parsed['description'] = $summary;
+        }
         if (isset($parsed['document_date']) && is_string($parsed['document_date']) && preg_match('/^\d{4}-\d{2}-\d{2}$/', $parsed['document_date']) !== 1) {
             $parsed['document_date'] = null;
         }
@@ -333,12 +362,58 @@ final class DocumentIntelligenceService
     private function parseJson(string $text): array
     {
         $text = trim($text);
+        $text = preg_replace('/^```(?:json)?/i', '', $text) ?? $text;
+        $text = preg_replace('/```$/', '', trim($text)) ?? $text;
         if (preg_match('/\{.*\}/s', $text, $match) === 1) {
-            $text = $match[0];
+            $decoded = json_decode($match[0], true);
+            if (is_array($decoded)) {
+                return $decoded;
+            }
         }
-        $decoded = json_decode($text, true);
 
-        return is_array($decoded) ? $decoded : ['summary' => $text];
+        return [];
+    }
+
+    /** @param array<string, mixed> $parsed */
+    private function isUsableMetadata(array $parsed): bool
+    {
+        if ($parsed === []) {
+            return false;
+        }
+
+        $summary = trim((string) ($parsed['summary'] ?? ''));
+        $title = trim((string) ($parsed['title'] ?? $parsed['suggested_title'] ?? ''));
+        if ($summary !== '' && $this->looksLikeModelDump($summary)) {
+            return false;
+        }
+
+        return $title !== '' || $summary !== '' || trim((string) ($parsed['document_type'] ?? '')) !== '';
+    }
+
+    private function looksLikeModelDump(string $text): bool
+    {
+        $sample = mb_strtolower($text);
+
+        return str_contains($sample, 'valid json')
+            || str_contains($sample, 'without backticks')
+            || str_contains($text, '```')
+            || (str_contains($text, '"title"') && str_contains($text, '"document_type"'));
+    }
+
+    /** @param array<string, mixed> $document */
+    private function unlockCorruptFields(int $documentId, array $document): void
+    {
+        foreach (['description', 'summary'] as $field) {
+            $value = (string) ($document[$field] ?? '');
+            if ($field === 'summary') {
+                $stored = Database::connection()->prepare('SELECT meta_value FROM document_metadata WHERE document_id = :id AND meta_key = \'summary\' LIMIT 1');
+                $stored->execute(['id' => $documentId]);
+                $value = (string) ($stored->fetchColumn() ?: $value);
+            }
+            if ($this->looksLikeModelDump($value)) {
+                $this->metadata->unlock($documentId, $field);
+            }
+        }
     }
 
     private function logUsage(int $documentId, string $feature, bool $success, int $input, int $output, string $model, ?string $error = null): void

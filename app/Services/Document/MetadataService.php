@@ -39,6 +39,17 @@ final class MetadataService
         return $rows;
     }
 
+    public function unlock(int $documentId, string $key): void
+    {
+        Database::connection()->prepare(
+            'UPDATE document_metadata SET is_manual = 0, updated_at = :updated_at WHERE document_id = :document_id AND meta_key = :meta_key'
+        )->execute([
+            'updated_at' => date('Y-m-d H:i:s'),
+            'document_id' => $documentId,
+            'meta_key' => $key,
+        ]);
+    }
+
     public function isManual(int $documentId, string $key): bool
     {
         $fields = $this->fields($documentId);
