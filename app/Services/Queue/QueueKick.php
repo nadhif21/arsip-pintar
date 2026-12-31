@@ -19,12 +19,29 @@ final class QueueKick
         self::spawn();
     }
 
-    public static function workPending(): void
+    public static function recoverStale(): void
     {
         $stale = (int) config('queue.stale_seconds', 180);
         (new \App\Models\Job())->recoverStale(max(90, min($stale, 180)));
+    }
+
+    public static function workPending(): void
+    {
+        self::recoverStale();
         if (self::hasPending()) {
             (new QueueService())->work('all');
+        }
+    }
+
+    /**
+     * Web requests must stay short. Hostinger/nginx often cut responses at ~60s.
+     * Recover stale locks, then start the CLI worker when the host allows it.
+     */
+    public static function kickFromWeb(): void
+    {
+        self::recoverStale();
+        if (self::hasPending()) {
+            self::dispatch();
         }
     }
 

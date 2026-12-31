@@ -84,6 +84,7 @@ final class QueueService
                     'job_class' => $job['job_class'],
                     'error' => $exception->getMessage(),
                 ]);
+                \App\Core\Database::reconnect();
                 $this->jobs->finishRun($runId, 'failed', $exception->getMessage());
 
                 $attempts = (int) $job['attempts'];

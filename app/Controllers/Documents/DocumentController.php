@@ -194,8 +194,7 @@ final class DocumentController extends Controller
 
     public function processingStatus(Request $request, array $params = []): Response
     {
-        ignore_user_abort(true);
-        set_time_limit(180);
+        Session::close();
 
         $documentId = (int) $params['id'];
         $processing = new \App\Services\Document\DocumentProcessingService();
@@ -209,7 +208,7 @@ final class DocumentController extends Controller
         } else {
             \App\Services\Queue\QueueKick::dispatch();
         }
-        \App\Services\Queue\QueueKick::workPending();
+        \App\Services\Queue\QueueKick::kickFromWeb();
 
         $payload = $processing->status($documentId);
         $payload['urls'] = [

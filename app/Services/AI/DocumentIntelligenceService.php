@@ -98,6 +98,8 @@ final class DocumentIntelligenceService
                     'max_output_tokens' => 4096,
                     'json' => true,
                     'thinking_budget' => 0,
+                    'timeout' => 60,
+                    'retries' => 1,
                 ]);
                 $raw = (string) $result['text'];
                 $decoded = $this->parseJson($raw);
@@ -115,6 +117,7 @@ final class DocumentIntelligenceService
             if (!$this->isUsableMetadata($parsed)) {
                 throw new \RuntimeException('Analisis AI tidak menghasilkan metadata yang dapat dipakai.');
             }
+            $pdo = Database::reconnect();
             $this->unlockCorruptFields($documentId, $document);
             $this->persist($analysisId, $documentId, $parsed, 'done');
             $this->applyRecommendations($documentId, $parsed, true);
@@ -126,6 +129,7 @@ final class DocumentIntelligenceService
 
             return $parsed;
         } catch (\Throwable $exception) {
+            $pdo = Database::reconnect();
             $pdo->prepare('UPDATE ai_analysis_results SET status = \'failed\', error_message = :error, updated_at = :updated_at WHERE id = :id')
                 ->execute(['error' => mb_substr($exception->getMessage(), 0, 500), 'updated_at' => date('Y-m-d H:i:s'), 'id' => $analysisId]);
             $pdo->prepare('UPDATE documents SET ai_status = \'failed\' WHERE id = :id')->execute(['id' => $documentId]);

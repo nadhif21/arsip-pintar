@@ -15,7 +15,13 @@ final class Database
     public static function connection(): PDO
     {
         if (self::$connection instanceof PDO) {
-            return self::$connection;
+            try {
+                self::$connection->query('SELECT 1');
+
+                return self::$connection;
+            } catch (PDOException) {
+                self::$connection = null;
+            }
         }
 
         $driver = (string) Config::get('database.connection', 'mysql');
@@ -66,6 +72,13 @@ final class Database
     public static function disconnect(): void
     {
         self::$connection = null;
+    }
+
+    public static function reconnect(): PDO
+    {
+        self::disconnect();
+
+        return self::connection();
     }
 
     public static function isAvailable(): bool

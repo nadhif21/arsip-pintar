@@ -185,12 +185,15 @@
             if (controller) {
                 controller.abort();
             }
-        }, 90000);
+        }, 20000);
         fetch(panel.getAttribute('data-status-url'), {
             headers: { 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
             credentials: 'same-origin',
             signal: controller ? controller.signal : undefined
         }).then(function (response) {
+            if (!response.ok) {
+                throw new Error('Status pemrosesan belum tersedia.');
+            }
             return response.json();
         }).then(function (payload) {
             window.clearTimeout(timer);

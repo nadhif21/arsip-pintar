@@ -116,6 +116,13 @@ final class Session
         self::$started = false;
     }
 
+    public static function close(): void
+    {
+        if (session_status() === PHP_SESSION_ACTIVE) {
+            session_write_close();
+        }
+    }
+
     public static function id(): string
     {
         return session_id() ?: '';

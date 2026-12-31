@@ -35,7 +35,7 @@ final class GeminiClient implements AiClientInterface
 
         $timeout = (int) ($options['timeout'] ?? $router->timeoutFor($task));
         $maxTokens = (int) ($options['max_output_tokens'] ?? $router->maxTokensFor($task));
-        $retries = (int) ($options['retries'] ?? (in_array($task, ['chat', 'chat_complex'], true) ? 1 : 3));
+        $retries = (int) ($options['retries'] ?? 1);
 
         try {
             $response = $this->generateWithModel($prompt, $maxTokens, $options, $model, $timeout, $retries);
